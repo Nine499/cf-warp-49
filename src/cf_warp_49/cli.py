@@ -2,6 +2,8 @@
 
 import argparse
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -9,11 +11,25 @@ from pathlib import Path
 from cf_warp_49.mihomo import render_proxies
 from cf_warp_49.wgconf import Profile, ProfileError, parse_profile
 
+WGCF_URL = "https://github.com/ViRb3/wgcf"
+
+
+class _AllinoneError(Exception):
+    """allinone 子命令的可预期失败。"""
+
 
 def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else list(argv)
+    if args and args[0] == "allinone":
+        return _allinone_main(args[1:])
+    return _convert_main(args)
+
+
+def _convert_main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="cf-warp",
         description="把 WireGuard 配置文件转换为 mihomo 的 WireGuard proxies 片段。",
+        epilog="子命令: cf-warp allinone NAME 在当前目录注册 wgcf 并生成 mihomo 配置。",
     )
     parser.add_argument(
         "profiles",
@@ -74,6 +90,92 @@ def main(argv: list[str] | None = None) -> int:
         file=sys.stderr,
     )
     return 0
+
+
+def _allinone_main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="cf-warp allinone",
+        description=(
+            "在当前目录新建 NAME 文件夹，调用系统 PATH 里的 wgcf 注册并生成配置，"
+            "再转换为 mihomo proxies 片段。"
+        ),
+    )
+    parser.add_argument("name", metavar="NAME", help="新建的文件夹名，同时用作节点名")
+    args = parser.parse_args(argv)
+    return _run_allinone(args.name)
+
+
+def _run_allinone(name: str) -> int:
+    if not _is_valid_folder_name(name):
+        return _fail(f"无效的文件夹名: {name!r}")
+
+    wgcf = shutil.which("wgcf")
+    if wgcf is None:
+        return _fail(f"系统 PATH 中找不到 wgcf，请先安装: {WGCF_URL}")
+
+    folder = Path.cwd() / name
+    try:
+        folder.mkdir()
+    except FileExistsError:
+        return _fail(f"文件夹已存在: {folder}")
+    except OSError as exc:
+        return _fail(f"创建文件夹 {folder} 失败: {exc}")
+
+    try:
+        _run_wgcf(wgcf, ["register", "--accept-tos"], folder)
+        _run_wgcf(wgcf, ["generate"], folder)
+
+        account = folder / "wgcf-account.toml"
+        conf = folder / "wgcf-profile.conf"
+        for path in (account, conf):
+            if not path.is_file():
+                raise _AllinoneError(f"wgcf 未生成 {path.name}")
+            os.chmod(path, 0o600)
+
+        profile = parse_profile(conf.read_text(encoding="utf-8"), source=str(conf))
+        output = folder / f"{name}.yaml"
+        _write_private(output, render_proxies([(name, profile)]))
+    except (_AllinoneError, ProfileError, OSError, UnicodeDecodeError) as exc:
+        _fail(str(exc))
+        _remove_folder(folder)
+        return 1
+
+    print(
+        f"已写入 {output}（权限 0600）。文件包含 WireGuard 私钥，请勿分享或提交。",
+        file=sys.stderr,
+    )
+    return 0
+
+
+def _run_wgcf(executable: str, arguments: list[str], folder: Path) -> None:
+    try:
+        completed = subprocess.run([executable, *arguments], check=False, cwd=folder)
+    except OSError as exc:
+        raise _AllinoneError(f"调用 wgcf 失败: {exc}") from exc
+    if completed.returncode != 0:
+        raise _AllinoneError(
+            f"wgcf {arguments[0]} 失败（退出码 {completed.returncode}）"
+        )
+
+
+def _is_valid_folder_name(name: str) -> bool:
+    return (
+        bool(name)
+        and name not in {".", ".."}
+        and not name.startswith("-")
+        and "/" not in name
+        and "\\" not in name
+    )
+
+
+def _remove_folder(folder: Path) -> None:
+    try:
+        shutil.rmtree(folder)
+    except OSError as exc:
+        print(
+            f"cf-warp: 错误: 清理 {folder} 失败: {exc}，请手动删除",
+            file=sys.stderr,
+        )
 
 
 def _default_name(path: Path) -> str:

@@ -2,6 +2,8 @@
 
 把 wgcf 生成的 WireGuard 配置文件（`1wgcf-profile.conf` 这种）转换为 mihomo 的 `proxies:` 片段。
 
+也可以用一个 `allinone` 子命令，从新建文件夹、调用 `wgcf` 注册到生成配置一条龙完成。
+
 ## 快速开始
 
 需要 Python >= 3.14 和 [uv](https://docs.astral.sh/uv/)。
@@ -12,6 +14,12 @@ uv run cf-warp 1wgcf-profile.conf -o 1.yaml
 ```
 
 生成的 `1.yaml` 权限为 `0600`，节点名为 `1wgcf`。
+
+已经安装 [`wgcf`](https://github.com/ViRb3/wgcf) 并放进 `PATH` 的话，可以直接一条龙：
+
+```bash
+uv run cf-warp allinone hk1
+```
 
 ## 常用命令
 
@@ -25,19 +33,57 @@ uv run cf-warp 1wgcf-profile.conf 2wgcf-profile.conf -o warp.yaml
 # 自定义节点名（仅单文件）
 uv run cf-warp 1wgcf-profile.conf -o warp.yaml --name warp
 
+# 一条龙：新建 hk1/，调用 wgcf 注册并生成 hk1/hk1.yaml
+uv run cf-warp allinone hk1
+
 # 检查
 ruff check src tests
 ruff format --check src tests
 uv run pytest
 ```
 
+## 一条龙：allinone
+
+```bash
+uv run cf-warp allinone hk1
+```
+
+要求系统 `PATH` 中已有 `wgcf`，否则直接报错退出（退出码 1），不会创建任何文件。
+
+执行顺序：
+
+1. 在当前目录新建 `hk1/`；同名文件夹已存在时报错，不覆盖。
+2. 在 `hk1/` 内执行 `wgcf register --accept-tos`，自动接受 Cloudflare 条款。
+3. 在 `hk1/` 内执行 `wgcf generate`。
+4. 把 `hk1/wgcf-profile.conf` 转换为 `hk1/hk1.yaml`，节点名为 `hk1`。
+
+产物：
+
+| 文件 | 内容 |
+| --- | --- |
+| `hk1/wgcf-account.toml` | wgcf 账号，日后可重新生成同一个 WARP 身份 |
+| `hk1/wgcf-profile.conf` | wgcf 生成的原始 WireGuard 配置 |
+| `hk1/hk1.yaml` | 转换后的 mihomo `proxies:` 片段 |
+
+三个文件权限都会设为 `0600`。wgcf 的终端输出会实时显示。
+
+任何一步失败（wgcf 返回非零、未生成预期文件、转换失败），本次新建的 `hk1/` 会被整个删除，方便直接重跑。清理失败时会打印路径，需要手动删除。用户按 Ctrl+C 中断时不会自动清理，需要手动删除残留文件夹。
+
+`NAME` 不能为空，不能是 `.` 或 `..`，不能包含 `/` 或 `\`，也不能以 `-` 开头；中文和空格可以。
+
 ## 参数
+
+### 转换模式
 
 - `PROFILE...`：一个或多个 wgcf 生成的 `.conf` 文件。
 - `-o/--output`：必填。输出 YAML 路径，以 `0600` 权限原子写入。
 - `--name`：节点名，仅单文件可用；默认从文件名推导（去掉 `.conf` 和 `-profile`，例如 `1wgcf-profile.conf` → `1wgcf`）。
 
 输出只写 `proxies:` 片段，不包含 `mixed-port`、`proxy-groups`、`rules` 等完整配置，也不向终端打印配置内容。
+
+### allinone
+
+- `NAME`：必填。新建的文件夹名，同时作为 YAML 文件名和节点名。
 
 ## 字段映射
 
@@ -62,8 +108,8 @@ uv run pytest
 src/cf_warp_49/
   wgconf.py   解析 [Interface] / [Peer]，产出 dataclass
   mihomo.py   用 PyYAML 渲染 proxies 片段
-  cli.py      命令行入口、节点名推导、0600 原子写入
-tests/        离线测试，使用合成密钥
+  cli.py      命令行入口、allinone 子命令、节点名推导、0600 原子写入
+tests/        离线测试，使用合成密钥；allinone 用假 wgcf 脚本注入 PATH
 ```
 
 ## 常见问题
@@ -74,7 +120,10 @@ tests/        离线测试，使用合成密钥
 - **DNS 为什么带 `remote-dns-resolve: true`？** mihomo 只在远程 DNS 解析开启时才使用 `dns` 字段。
 - **`ListenPort` 去哪了？** mihomo 的 WireGuard 节点没有对应字段，会被忽略。
 - **节点名重复怎么办？** 多个输入文件推导出相同节点名时会报错，请重命名文件或分开转换。
-- **输出文件会被提交吗？** `.gitignore` 忽略 `*.conf` 和 `warp*.yaml`；其他输出名请自行确认，不要提交含私钥的文件。
+- **输入文件正好叫 `allinone` 怎么办？** 第一个位置参数是 `allinone` 时会被当成子命令；转换时写成 `./allinone`（带路径）即可走原来的转换模式。
+- **没装 wgcf 会怎样？** `allinone` 直接报错退出 1，不创建文件夹；装好后确认 `wgcf` 在 `PATH` 中。
+- **allinone 能复用已有文件夹吗？** 不能，同名文件夹已存在会报错。需要重跑时先手动删除；成功产出的 `wgcf-account.toml` 是账号，删掉就找不回原来的 WARP 身份。
+- **输出文件会被提交吗？** `.gitignore` 忽略 `*.conf` 和 `warp*.yaml`；allinone 生成的 `NAME.yaml` 和 `wgcf-account.toml` **不在**忽略范围内，请自行确认不要提交。
 
 ## 链接
 
