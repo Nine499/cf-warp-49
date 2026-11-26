@@ -1,0 +1,39 @@
+# CLAUDE.md
+
+本文件为 Claude Code 在本仓库中工作时提供指引。
+
+## 文档
+
+- `README.md` — 用户文档，中文，面向人类快速上手
+- `AGENTS.md` — Agent 文档，英文，面向编程 Agent 与大语言模型
+- 文档更新统一走 `update-docs-49` skill，三份文档保持同步
+
+## 命令
+
+```bash
+uv sync                                                       # 安装依赖
+uv run cf-warp 1wgcf-profile.conf -o 1.yaml                   # 转换单个配置
+uv run cf-warp 1wgcf-profile.conf 2wgcf-profile.conf -o warp.yaml  # 合并多个配置
+ruff check src tests                                          # 代码检查
+ruff format --check src tests                                 # 格式检查
+uv run pytest                                                 # 全部测试
+uv run pytest tests/test_wgconf.py::test_parse_wgcf_profile   # 单个测试
+```
+
+## 架构
+
+数据流：`wgconf.parse_profile()` 把 INI 文本解析为不可变的 `Profile` / `Peer` dataclass，`mihomo.render_proxies()` 把它们转成 dict 并用 `yaml.safe_dump` 输出 `proxies:` 片段，`cli.main()` 负责参数解析、节点名推导、读取输入和 0600 原子写入。
+
+- 解析错误统一抛 `ProfileError`（`ValueError` 子类），CLI 捕获后输出到 stderr 并返回 1；argparse 用法错误返回 2。
+- 单个 `[Peer]` 用 mihomo 简化写法（`server` / `port` / `public-key` 在顶层），多个 `[Peer]` 改用 `peers:` 列表，此时顶层不能出现这些字段。
+- `Address` 的 CIDR 前缀会被去掉；`ip` 必填，因此只有 IPv6 地址的配置会被拒绝。
+- `DNS` 会同时输出 `remote-dns-resolve: true`，否则 mihomo 忽略 `dns` 字段。
+- `Endpoint` 支持 `host:port` 和 `[IPv6]:port`；未加方括号的 IPv6 会被拒绝。
+- 输出只写 `proxies:` 片段，不生成代理组、规则或完整配置。
+
+## 约定
+
+- 只用 uv 管理依赖和运行；不引入 pip 或全局安装。
+- 源码在 `src/cf_warp_49/`，测试在 `tests/`；测试使用合成密钥，禁止联网。
+- 不要把真实私钥、`*.conf` 配置或生成的 YAML 写入仓库、测试或文档；输出文件必须保持 0600。
+- 版本号同时存在于 `pyproject.toml`、`src/cf_warp_49/__init__.py` 和 `uv.lock`，修改后运行 `uv sync`。

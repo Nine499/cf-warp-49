@@ -1,0 +1,27 @@
+[project]
+name = "cf-warp-49"
+version = "20261126.1424.4422"
+description = "把 WireGuard 配置文件转换为 mihomo 的 WireGuard proxies 片段"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "pyyaml>=6.0.4",
+]
+
+[project.scripts]
+cf-warp = "cf_warp_49.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cf_warp_49"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
