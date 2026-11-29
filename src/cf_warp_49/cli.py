@@ -29,7 +29,7 @@ def _convert_main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="cf-warp",
         description="把 WireGuard 配置文件转换为 mihomo 的 WireGuard proxies 片段。",
-        epilog="子命令: cf-warp allinone NAME 在当前目录注册 wgcf 并生成 mihomo 配置。",
+        epilog="子命令: cf-warp allinone NAME 新建文件夹并注册 wgcf（NAME 可为路径）。",
     )
     parser.add_argument(
         "profiles",
@@ -96,26 +96,33 @@ def _allinone_main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="cf-warp allinone",
         description=(
-            "在当前目录新建 NAME 文件夹，调用系统 PATH 里的 wgcf 注册并生成配置，"
-            "再转换为 mihomo proxies 片段。"
+            "新建 NAME 文件夹（相对路径基于当前目录），调用系统 PATH 里的 wgcf "
+            "注册并生成配置，再转换为 mihomo proxies 片段。"
         ),
     )
-    parser.add_argument("name", metavar="NAME", help="新建的文件夹名，同时用作节点名")
+    parser.add_argument(
+        "name",
+        metavar="NAME",
+        help="新建的文件夹路径，最后一级名称同时用作节点名",
+    )
     args = parser.parse_args(argv)
     return _run_allinone(args.name)
 
 
 def _run_allinone(name: str) -> int:
-    if not _is_valid_folder_name(name):
-        return _fail(f"无效的文件夹名: {name!r}")
+    if not _is_valid_folder_path(name):
+        return _fail(f"无效的文件夹路径: {name!r}")
 
     wgcf = shutil.which("wgcf")
     if wgcf is None:
         return _fail(f"系统 PATH 中找不到 wgcf，请先安装: {WGCF_URL}")
 
-    folder = Path.cwd() / name
+    folder = Path(name)
+    if not folder.is_absolute():
+        folder = Path.cwd() / folder
+    node_name = folder.name
     try:
-        folder.mkdir()
+        folder.mkdir(parents=True)
     except FileExistsError:
         return _fail(f"文件夹已存在: {folder}")
     except OSError as exc:
@@ -133,8 +140,8 @@ def _run_allinone(name: str) -> int:
             os.chmod(path, 0o600)
 
         profile = parse_profile(conf.read_text(encoding="utf-8"), source=str(conf))
-        output = folder / f"{name}.yaml"
-        _write_private(output, render_proxies([(name, profile)]))
+        output = folder / f"{node_name}.yaml"
+        _write_private(output, render_proxies([(node_name, profile)]))
     except (_AllinoneError, ProfileError, OSError, UnicodeDecodeError) as exc:
         _fail(str(exc))
         _remove_folder(folder)
@@ -158,13 +165,14 @@ def _run_wgcf(executable: str, arguments: list[str], folder: Path) -> None:
         )
 
 
-def _is_valid_folder_name(name: str) -> bool:
+def _is_valid_folder_path(name: str) -> bool:
+    if not name or name.startswith("-") or "\\" in name:
+        return False
+    folder_name = Path(name).name
     return (
-        bool(name)
-        and name not in {".", ".."}
-        and not name.startswith("-")
-        and "/" not in name
-        and "\\" not in name
+        bool(folder_name)
+        and folder_name not in {".", ".."}
+        and not folder_name.startswith("-")
     )
 
 

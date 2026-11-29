@@ -19,6 +19,7 @@ The `allinone` subcommand orchestrates an external `wgcf` binary found on `PATH`
 uv sync
 uv run cf-warp 1wgcf-profile.conf -o warp.yaml
 uv run cf-warp allinone hk1        # requires wgcf on PATH
+uv run cf-warp allinone /tmp/cf1   # path form; last segment is the node name
 ruff check src tests
 ruff format --check src tests
 uv run pytest
@@ -50,8 +51,9 @@ tests/
 - Write output with a temp file in the destination directory, `chmod 0600`, then `os.replace`. Never print config content to stdout.
 - Tests must be offline and use synthetic keys only.
 - CLI dispatch is positional: `argv[0] == "allinone"` selects the allinone parser, otherwise the original convert parser runs unchanged. Do not replace this with plain subparsers that would break `cf-warp PROFILE -o FILE`.
+- `allinone` resolves `NAME` as a folder path: a relative path is joined to the current working directory, an absolute path is used as-is, and missing parents are created with `mkdir(parents=True)`. The last segment (`folder.name`) becomes the node name and the YAML filename.
 - `allinone` runs `wgcf register --accept-tos` and `wgcf generate` via `subprocess.run(..., check=False, cwd=folder)`, lets wgcf stdout/stderr pass through, and turns a non-zero exit code into `_AllinoneError`.
-- On any `allinone` failure after the folder is created, remove the whole folder with `shutil.rmtree`; if removal fails, print the path and tell the user to delete it manually.
+- On any `allinone` failure after the folder is created, remove the target folder with `shutil.rmtree`; parents created by `mkdir(parents=True)` are left in place. If removal fails, print the path and tell the user to delete it manually.
 - `allinone` chmods `wgcf-account.toml` and `wgcf-profile.conf` to 0600 before conversion.
 
 ## Tasks
@@ -59,7 +61,7 @@ tests/
 - Add a profile field mapping: extend `Profile` / `Peer` in `wgconf.py`, populate it in `parse_profile` / `_parse_peer`, render it in `_build_proxy` / `_build_peer`, add parser and YAML tests, and update the mapping table in `README.md`.
 - Add a CLI option: add the argparse argument in `cli.py`, validate combinations before reading files, add a `test_cli.py` case, and update `README.md` / `AGENTS.md`.
 - Support a new section or key: update the parser with a line-numbered `ProfileError`, add tests, and document ignored vs mapped keys.
-- Change `allinone`: keep name validation in `_is_valid_folder_name`, the wgcf invocation in `_run_wgcf`, and failure cleanup in `_remove_folder`; extend `test_allinone.py` through the fake wgcf script's `FAKE_WGCF_*` environment switches instead of calling real wgcf.
+- Change `allinone`: keep path validation in `_is_valid_folder_path`, the wgcf invocation in `_run_wgcf`, and failure cleanup in `_remove_folder`; extend `test_allinone.py` through the fake wgcf script's `FAKE_WGCF_*` environment switches instead of calling real wgcf.
 - After changes run `ruff check src tests`, `ruff format --check src tests`, and `uv run pytest`.
 
 ## Traps
@@ -71,8 +73,8 @@ tests/
 - Unknown profile keys are ignored; `ListenPort` has no mihomo equivalent.
 - Multiple `[Peer]` sections switch to the `peers:` list form; top-level `server` / `port` / `public-key` must then be omitted.
 - Keep the output to a `proxies:` fragment only; no proxy groups, rules, or full config.
-- `allinone` refuses to reuse an existing folder and has no resume mode. Any mid-run failure deletes the folder, including a successfully registered account; `wgcf-account.toml` is the only way to keep the same WARP identity.
-- `allinone` rejects empty names, `.`, `..`, names containing `/` or `\`, and names starting with `-`. Unicode and spaces are allowed.
+- `allinone` refuses to reuse an existing folder and has no resume mode. Any mid-run failure deletes the target folder, including a successfully registered account; `wgcf-account.toml` is the only way to keep the same WARP identity.
+- `allinone` validates only the final path segment: it must be non-empty, not `.` or `..`, and must not start with `-`. A `\` anywhere in the argument is rejected; `/` is a valid separator. Unicode and spaces are allowed.
 - `allinone` is a reserved first positional argument. A profile literally named `allinone` must be passed as `./allinone` to reach the convert parser; there is no other escape hatch.
 - Ctrl+C / `KeyboardInterrupt` during `allinone` is not caught: the partially built folder stays on disk and must be removed manually.
 - The version appears in `pyproject.toml`, `src/cf_warp_49/__init__.py`, and `uv.lock`; run `uv sync` after changing it.

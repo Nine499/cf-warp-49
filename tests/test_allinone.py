@@ -86,6 +86,28 @@ def test_allinone_accepts_unicode_name(workdir, fake_wgcf):
     assert [proxy["name"] for proxy in proxies] == ["香港 1"]
 
 
+def test_allinone_accepts_absolute_path(workdir, fake_wgcf):
+    target = workdir / "nested" / "cf1"
+    assert not target.parent.exists()
+
+    assert main(["allinone", str(target)]) == 0
+
+    output = target / "cf1.yaml"
+    proxies = yaml.safe_load(output.read_text(encoding="utf-8"))["proxies"]
+    assert [proxy["name"] for proxy in proxies] == ["cf1"]
+
+    log = (workdir / "wgcf.log").read_text(encoding="utf-8").splitlines()
+    assert log == [f"{target}|register --accept-tos", f"{target}|generate"]
+
+
+def test_allinone_accepts_relative_nested_path(workdir, fake_wgcf):
+    assert main(["allinone", "nested/cf1"]) == 0
+
+    output = workdir / "nested" / "cf1" / "cf1.yaml"
+    proxies = yaml.safe_load(output.read_text(encoding="utf-8"))["proxies"]
+    assert [proxy["name"] for proxy in proxies] == ["cf1"]
+
+
 def test_allinone_fails_when_wgcf_missing(workdir, monkeypatch, capsys):
     monkeypatch.setenv("PATH", os.fspath(workdir / "empty-bin"))
     assert main(["allinone", "hk1"]) == 1
@@ -131,10 +153,15 @@ def test_allinone_rejects_existing_folder(workdir, fake_wgcf):
     assert not (existing / "wgcf-account.toml").exists()
 
 
-@pytest.mark.parametrize("name", ["", ".", "..", "a/b", "a\\b"])
+@pytest.mark.parametrize("name", ["", ".", "..", "a\\b", "nested/..", "/"])
 def test_allinone_rejects_invalid_names(workdir, fake_wgcf, name):
     assert main(["allinone", name]) == 1
     assert not (workdir / "hk1").exists()
+
+
+def test_allinone_rejects_nested_name_starting_with_dash(workdir, fake_wgcf):
+    assert main(["allinone", "nested/-x"]) == 1
+    assert not (workdir / "nested").exists()
 
 
 def test_allinone_rejects_name_starting_with_dash(workdir, fake_wgcf):
